@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Node.js Event Loop Visualizer</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Syne:wght@400;700;800&display=swap');
+
+  :root {
+    --bg: #0a0a0f;
+    --panel: #111118;
+    --border: #1e1e2e;
+    --green: #00ffaa;
+    --blue: #4fc3f7;
+    --orange: #ff9800;
+    --purple: #bb86fc;
+    --red: #ff5252;
+    --yellow: #ffd740;
+    --text: #e0e0e0;
+    --dim: #555570;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    font-family: 'JetBrains Mono', monospace;
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  .header {
+    text-align: center;
+    padding: 28px 20px 10px;
+    font-family: 'Syne', sans-serif;
+  }
+
+  .header h1 {
+    font-size: clamp(1.4rem, 4vw, 2.2rem);
+    font-weight: 800;
+    background: linear-gradient(135deg, var(--green), var(--blue));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    letter-spacing: -1px;
+  }
+
+  .header p {
+    color: var(--dim);
+    font-size: 0.75rem;
+    margin-top: 4px;
+    font-family: 'JetBrains Mono', monospace;
+  }
+
+  .arena {
+    display: grid;
+    grid-template-columns: 1fr 200px 1fr;
+    grid-template-rows: auto auto auto;
+    gap: 12px;
+    padding: 16px 20px;
+    max-width: 900px;
+    margin: 0 auto;
+  }
+
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    position: relative;
+  }
+
+  .panel-title {
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  /* Call Stack */
+  .call-stack { grid-column: 1; grid-row: 1 / 3; }
+  .stack-frame {
+    background: #1a1a2e;
+    border: 1px solid var(--blue);
+    border-radius: 6px;
+    padding: 8px 12px;
+    margin-bottom: 6px;
+    font-size: 0.75rem;
+    color: var(--blue);
+    animation: frameIn 0.3s ease;
+    position: relative;
+  }
+  .stack-frame::before {
+    content: '';
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 3px;
+    background: var(--blue);
+    border-radius: 6px 0 0 6px;
+  }
+  @keyframes frameIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .stack-empty {
+    color: var(--dim);
+    font-size: 0.7rem;
+    text-align: center;
+    padding: 20px;
+  }
+
+  /* Event Loop Center */
+  .event-loop-center {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+
+  .loop-ring {
+    width: 140px;
+    height: 140px;
+    border-radius: 50%;
+    border: 3px solid var(--border);
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .loop-ring::before {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    border: 3px solid transparent;
+    border-top-color: var(--green);
+    animation: spin 2s linear infinite;
+  }
+
+  @keyframes spin {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+  }
+
+  .loop-inner {
+    text-align: center;
+  }
+
+  .loop-inner .label {
+    font-family: 'Syne', sans-serif;
+    font-size: 0.65rem;
+    text-transform: uppercase;
+    letter-spacing: 2px;
+    color: var(--green);
+    display: block;
+  }
+
+  .loop-inner .state {
+    font-size: 0.6rem;
+    color: var(--dim);
+    margin-top: 4px;
+  }
+
+  .loop-arrows {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.6rem;
+    color: var(--dim);
+    text-align: center;
+  }
+
+  .arrow-label {
+    background: #1a1a1a;
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: 0.6rem;
+  }
+
+  /* Queues */
+  .microtask-queue { grid-column: 3; grid-row: 1; }
+  .macrotask-queue { grid-column: 3; grid-row: 2; }
+
+  .queue-item {
+    background: #1a1a1a;
+    border-radius: 6px;
+    padding: 6px 10px;
+    margin-bottom: 5px;
+    font-size: 0.7rem;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    animation: slideIn 0.3s ease;
+    border-left: 3px solid transparent;
+  }
+  @keyframes slideIn {
+    from { opacity: 0; transform: translateX(20px); }
+    to { opacity: 1; transform: translateX(0); }
+  }
+  .queue-item.micro { border-left-color: var(--purple); color: var(--purple); }
+  .queue-item.macro { border-left-color: var(--orange); color: var(--orange); }
+  .queue-item.processing {
+    animation: pulse 0.5s ease infinite alternate;
+  }
+  @keyframes pulse {
+    from { opacity: 1; }
+    to { opacity: 0.4; }
+  }
+
+  /* Web APIs */
+  .web-apis {
+    grid-column: 1 / 4;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+
+  .api-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px;
+    text-align: center;
+    font-size: 0.65rem;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .api-box .api-name {
+    color: var(--yellow);
+    font-family: 'Syne', sans-serif;
+    font-size: 0.7rem;
+    font-weight: 700;
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  .api-box .api-status {
+    color: var(--dim);
+    font-size: 0.6rem;
+  }
+
+  .api-box.active {
+    border-color: var(--yellow);
+  }
+
+  .api-box.active .api-status {
+    color: var(--yellow);
+  }
+
+  .api-progress {
+    position: absolute;
+    bottom: 0; left: 0;
+    height: 2px;
+    background: var(--yellow);
+    width: 0%;
+    transition: width 0.1s linear;
+  }
+
+  /* Log */
+  .log-panel {
+    grid-column: 1 / 4;
+    background: #080810;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    max-height: 120px;
+    overflow-y: auto;
+    margin: 0 20px 10px;
+    max-width: 900px;
+    margin-left: auto;
+    margin-right: auto;
+  }
+
+  .log-entry {
+    font-size: 0.7rem;
+    padding: 2px 0;
+    border-bottom: 1px solid #0d0d1a;
+    display: flex;
+    gap: 10px;
+    animation: fadeIn 0.2s ease;
+  }
+  @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+  .log-time { color: var(--dim); min-width: 55px; }
+  .log-type { min-width: 90px; }
+  .log-msg { color: var(--text); }
+  .type-stack { color: var(--blue); }
+  .type-micro { color: var(--purple); }
+  .type-macro { color: var(--orange); }
+  .type-webapi { color: var(--yellow); }
+  .type-loop { color: var(--green); }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    padding: 12px 20px 20px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    padding: 10px 22px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    font-weight: 700;
+    transition: all 0.2s;
+    letter-spacing: 0.5px;
+  }
+
+  .btn-run {
+    background: var(--green);
+    color: #000;
+  }
+  .btn-run:hover { background: #00cc88; transform: translateY(-1px); }
+
+  .btn-step {
+    background: transparent;
+    border: 1px solid var(--blue);
+    color: var(--blue);
+  }
+  .btn-step:hover { background: #4fc3f710; }
+
+  .btn-reset {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--dim);
+  }
+  .btn-reset:hover { border-color: var(--red); color: var(--red); }
+
+  .scenario-select {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    cursor: pointer;
+  }
+
+  .speed-label {
+    color: var(--dim);
+    font-size: 0.7rem;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .speed-slider {
+    accent-color: var(--green);
+    width: 80px;
+  }
+
+  /* Code preview */
+  .code-preview {
+    background: #050508;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 20px;
+    margin: 0 20px 12px;
+    max-width: 900px;
+    margin-left: auto;
+    margin-right: auto;
+    font-size: 0.72rem;
+    line-height: 1.8;
+    overflow-x: auto;
+  }
+
+  .code-preview .kw { color: #c792ea; }
+  .code-preview .fn { color: var(--blue); }
+  .code-preview .str { color: #c3e88d; }
+  .code-preview .cm { color: #546e7a; }
+  .code-preview .num { color: var(--orange); }
+  .code-preview .active-line {
+    background: #1a2a1a;
+    display: block;
+    border-left: 2px solid var(--green);
+    padding-left: 8px;
+    margin-left: -8px;
+  }
+
+  .step-indicator {
+    text-align: center;
+    color: var(--dim);
+    font-size: 0.65rem;
+    margin-bottom: 4px;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Node.js Event Loop — Live Visualizer</h1>
+  <p>// Watch how JS handles async • single thread • zero blocking</p>
+</div>
+
+<div class="controls">
+  <select class="scenario-select" id="scenarioSelect">
+    <option value="setTimeout">setTimeout + Promise</option>
+    <option value="multiReq">Multiple HTTP Requests</option>
+    <option value="promise">Promise Chain</option>
+    <option value="allAsync">Full Async Mix</option>
+  </select>
+  <button class="btn btn-run" id="runBtn">▶ Auto Run</button>
+  <button class="btn btn-step" id="stepBtn">⏭ Step</button>
+  <button class="btn btn-reset" id="resetBtn">↺ Reset</button>
+  <label class="speed-label">
+    Speed:
+    <input type="range" class="speed-slider" id="speedSlider" min="300" max="2000" value="900" step="100">
+  </label>
+</div>
+
+<div class="code-preview" id="codePreview"></div>
+<div class="step-indicator" id="stepIndicator">Select a scenario and press Run or Step</div>
+
+<div class="arena">
+  <!-- Call Stack -->
+  <div class="panel call-stack">
+    <div class="panel-title">
+      <span class="dot" style="background:var(--blue)"></span>
+      Call Stack
+    </div>
+    <div id="callStack"><div class="stack-empty">// empty</div></div>
+  </div>
+
+  <!-- Event Loop Center -->
+  <div class="event-loop-center">
+    <div class="loop-ring">
+      <div class="loop-inner">
+        <span class="label">Event<br>Loop</span>
+        <span class="state" id="loopState">idle</span>
+      </div>
+    </div>
+    <div class="loop-arrows">
+      <div class="arrow-label" id="loopAction">Waiting...</div>
+    </div>
+  </div>
+
+  <!-- Microtask Queue -->
+  <div class="panel microtask-queue">
+    <div class="panel-title">
+      <span class="dot" style="background:var(--purple)"></span>
+      Microtask Queue
+      <span style="color:var(--dim);font-size:0.6rem">(Promises / queueMicrotask)</span>
+    </div>
+    <div id="microQueue"></div>
+  </div>
+
+  <!-- Macrotask Queue -->
+  <div class="panel macrotask-queue">
+    <div class="panel-title">
+      <span class="dot" style="background:var(--orange)"></span>
+      Macrotask Queue
+      <span style="color:var(--dim);font-size:0.6rem">(setTimeout / setInterval / I/O)</span>
+    </div>
+    <div id="macroQueue"></div>
+  </div>
+
+  <!-- Web APIs -->
+  <div class="web-apis">
+    <div class="api-box" id="api-timer">
+      <span class="api-name">Timer API</span>
+      <span class="api-status" id="api-timer-status">idle</span>
+      <div class="api-progress" id="api-timer-progress"></div>
+    </div>
+    <div class="api-box" id="api-http">
+      <span class="api-name">HTTP / Fetch</span>
+      <span class="api-status" id="api-http-status">idle</span>
+      <div class="api-progress" id="api-http-progress"></div>
+    </div>
+    <div class="api-box" id="api-fs">
+      <span class="api-name">File System</span>
+      <span class="api-status" id="api-fs-status">idle</span>
+      <div class="api-progress" id="api-fs-progress"></div>
+    </div>
+    <div class="api-box" id="api-dns">
+      <span class="api-name">DNS / Net</span>
+      <span class="api-status" id="api-dns-status">idle</span>
+      <div class="api-progress" id="api-dns-progress"></div>
+    </div>
+  </div>
+</div>
+
+<div class="log-panel" id="logPanel">
+  <div class="log-entry">
+    <span class="log-time type-loop">[ready]</span>
+    <span class="log-type type-loop">EVENT LOOP</span>
+    <span class="log-msg">Visualizer ready. Select a scenario.</span>
+  </div>
+</div>
+
+<script>
+const scenarios = {
+  setTimeout: {
+    title: "setTimeout + Promise Chain",
+    code: [
+      { line: `<span class="kw">console</span>.<span class="fn">log</span>(<span class="str">'1: Script start'</span>)`, desc: "Sync: push to call stack" },
+      { line: `<span class="kw">setTimeout</span>(<span class="fn">cb</span>, <span class="num">0</span>)`, desc: "setTimeout: offload to Timer API" },
+      { line: `<span class="kw">Promise</span>.<span class="fn">resolve</span>().<span class="fn">then</span>(<span class="fn">cb</span>)`, desc: "Promise.then: schedule microtask" },
+      { line: `<span class="kw">console</span>.<span class="fn">log</span>(<span class="str">'4: Script end'</span>)`, desc: "Sync: push to call stack" },
+      { line: `<span class="cm">// --- Call stack empty ---</span>`, desc: "Stack empty: event loop checks microtasks" },
+      { line: `<span class="fn">promiseCb</span>() <span class="cm">// microtask</span>`, desc: "Microtask dequeued → call stack" },
+      { line: `<span class="fn">setTimeoutCb</span>() <span class="cm">// macrotask</span>`, desc: "Macrotask dequeued → call stack" },
+    ],
+    steps: [
+      { action: "push-stack", frame: "main()", log: "STACK", msg: "main() — script begins executing" },
+      { action: "push-stack", frame: "console.log('1: start')", log: "STACK", msg: "Sync: console.log('1: Script start') pushed" },
+      { action: "pop-stack", log: "STACK", msg: "'1: Script start' — executed & popped" },
+      { action: "push-stack", frame: "setTimeout(cb, 0)", log: "WEBAPI", msg: "setTimeout offloaded to Timer Web API" },
+      { action: "pop-stack", webapi: "timer", log: "WEBAPI", msg: "Timer API handling: will fire after 0ms" },
+      { action: "push-stack", frame: "Promise.resolve().then()", log: "MICRO", msg: "Promise callback scheduled to Microtask Queue" },
+      { action: "add-micro", item: "promise.then cb", pop: true, log: "MICRO", msg: "Microtask queued: promise callback" },
+      { action: "push-stack", frame: "console.log('4: end')", log: "STACK", msg: "Sync: console.log('4: Script end') pushed" },
+      { action: "pop-stack", log: "STACK", msg: "'4: Script end' — executed & popped" },
+      { action: "pop-stack", log: "STACK", msg: "main() — call stack now EMPTY" },
+      { action: "timer-done", log: "MACRO", msg: "Timer expired → callback pushed to Macrotask Queue" },
+      { action: "loop-check-micro", log: "LOOP", msg: "Event Loop: stack empty → check Microtask Queue FIRST" },
+      { action: "exec-micro", log: "MICRO", msg: "Microtask dequeued → pushed to call stack & executed" },
+      { action: "loop-check-macro", log: "LOOP", msg: "Microtask queue drained → now check Macrotask Queue" },
+      { action: "exec-macro", log: "MACRO", msg: "Macrotask dequeued → pushed to call stack & executed" },
+      { action: "done", log: "LOOP", msg: "All tasks complete. Event loop idle." },
+    ]
+  },
+  multiReq: {
+    title: "Multiple HTTP Requests (Non-blocking)",
+    code: [
+      { line: `<span class="kw">const</span> server = http.<span class="fn">createServer</span>(<span class="fn">handler</span>)`, desc: "Create HTTP server" },
+      { line: `<span class="cm">// Request 1 arrives</span>`, desc: "Req 1 enters event loop" },
+      { line: `<span class="fn">fetch</span>(<span class="str">'https://api1.com'</span>)`, desc: "Offloaded to HTTP Web API" },
+      { line: `<span class="cm">// Request 2 arrives (while Req 1 pending!)</span>`, desc: "Node is NOT blocked" },
+      { line: `<span class="fn">fetch</span>(<span class="str">'https://api2.com'</span>)`, desc: "Offloaded to HTTP Web API" },
+      { line: `<span class="cm">// Both resolve async → callbacks queued</span>`, desc: "Non-blocking I/O" },
+    ],
+    steps: [
+      { action: "push-stack", frame: "server.listen()", log: "STACK", msg: "Server starts listening for connections" },
+      { action: "pop-stack", log: "STACK", msg: "server.listen() — now waiting for requests" },
+      { action: "push-stack", frame: "handler(req1)", log: "STACK", msg: "Request 1 arrives → handler pushed to stack" },
+      { action: "push-stack", frame: "fetch('api1.com')", log: "WEBAPI", msg: "fetch() offloaded to HTTP API — non-blocking!" },
+      { action: "pop-stack", webapi: "http", log: "WEBAPI", msg: "HTTP API handles req1 in background" },
+      { action: "pop-stack", log: "STACK", msg: "handler(req1) popped — stack empty. Node handles req2!" },
+      { action: "push-stack", frame: "handler(req2)", log: "STACK", msg: "Request 2 arrives immediately — no blocking!" },
+      { action: "push-stack", frame: "fetch('api2.com')", log: "WEBAPI", msg: "fetch() offloaded to HTTP API — non-blocking!" },
+      { action: "pop-stack", webapi: "dns", log: "WEBAPI", msg: "Both HTTP calls running in parallel via libuv" },
+      { action: "pop-stack", log: "STACK", msg: "Stack empty. Both requests being handled concurrently" },
+      { action: "add-macro", item: "req1 response cb", log: "MACRO", msg: "API1 responded → callback in Macrotask Queue" },
+      { action: "add-macro", item: "req2 response cb", log: "MACRO", msg: "API2 responded → callback in Macrotask Queue" },
+      { action: "exec-macro", log: "LOOP", msg: "Event Loop picks up req1 callback" },
+      { action: "exec-macro", log: "LOOP", msg: "Event Loop picks up req2 callback" },
+      { action: "done", log: "LOOP", msg: "Both requests handled. Stack idle. Ready for more!" },
+    ]
+  },
+  promise: {
+    title: "Promise Chain — Microtask Priority",
+    code: [
+      { line: `<span class="kw">console</span>.<span class="fn">log</span>(<span class="str">'A'</span>)`, desc: "Sync" },
+      { line: `<span class="kw">Promise</span>.<span class="fn">resolve</span>(<span class="str">'B'</span>)`, desc: "Resolved immediately" },
+      { line: `  .<span class="fn">then</span>(<span class="fn">val</span> => <span class="fn">console</span>.<span class="fn">log</span>(val))`, desc: "Microtask #1" },
+      { line: `  .<span class="fn">then</span>(() => <span class="fn">console</span>.<span class="fn">log</span>(<span class="str">'C'</span>))`, desc: "Microtask #2" },
+      { line: `<span class="kw">setTimeout</span>(() => <span class="fn">console</span>.<span class="fn">log</span>(<span class="str">'D'</span>), <span class="num">0</span>)`, desc: "Macrotask" },
+      { line: `<span class="kw">console</span>.<span class="fn">log</span>(<span class="str">'E'</span>)`, desc: "Sync" },
+      { line: `<span class="cm">// Output: A → E → B → C → D</span>`, desc: "Microtasks BEFORE macrotasks!" },
+    ],
+    steps: [
+      { action: "push-stack", frame: "console.log('A')", log: "STACK", msg: "Sync: 'A' printed" },
+      { action: "pop-stack", log: "STACK", msg: "'A' done" },
+      { action: "push-stack", frame: "Promise.resolve('B')", log: "MICRO", msg: "Promise instantly resolved" },
+      { action: "add-micro", item: "then: log('B')", pop: true, log: "MICRO", msg: "First .then() → queued as microtask" },
+      { action: "push-stack", frame: "setTimeout(D, 0)", log: "WEBAPI", msg: "setTimeout → Timer API" },
+      { action: "pop-stack", webapi: "timer", log: "WEBAPI", msg: "Timer API: fires after 0ms" },
+      { action: "push-stack", frame: "console.log('E')", log: "STACK", msg: "Sync: 'E' printed" },
+      { action: "pop-stack", log: "STACK", msg: "'E' done. Stack empty!" },
+      { action: "timer-done", log: "MACRO", msg: "Timer expired → 'D' callback in Macrotask Queue" },
+      { action: "loop-check-micro", log: "LOOP", msg: "Stack empty → Microtasks FIRST! (before macrotasks)" },
+      { action: "exec-micro", log: "MICRO", msg: "Microtask: log('B') executed" },
+      { action: "add-micro", item: "then: log('C')", log: "MICRO", msg: "Second .then() queued as new microtask" },
+      { action: "exec-micro", log: "MICRO", msg: "Microtask: log('C') executed" },
+      { action: "loop-check-macro", log: "LOOP", msg: "Microtasks drained → now Macrotask Queue" },
+      { action: "exec-macro", log: "MACRO", msg: "Macrotask: log('D') executed" },
+      { action: "done", log: "LOOP", msg: "Order: A → E → B → C → D ✓" },
+    ]
+  },
+  allAsync: {
+    title: "Full Async Mix: I/O + Timer + Promise",
+    code: [
+      { line: `<span class="fn">fs</span>.<span class="fn">readFile</span>(<span class="str">'data.json'</span>, <span class="fn">cb</span>)`, desc: "File I/O → libuv thread pool" },
+      { line: `<span class="kw">setTimeout</span>(<span class="fn">cb</span>, <span class="num">100</span>)`, desc: "Timer scheduled" },
+      { line: `<span class="kw">fetch</span>(<span class="str">'https://api.com'</span>).<span class="fn">then</span>(<span class="fn">cb</span>)`, desc: "HTTP + microtask" },
+      { line: `<span class="kw">process</span>.<span class="fn">nextTick</span>(<span class="fn">cb</span>)`, desc: "nextTick: highest priority micro!" },
+      { line: `<span class="cm">// All happen concurrently via libuv</span>`, desc: "Node's secret weapon" },
+    ],
+    steps: [
+      { action: "push-stack", frame: "fs.readFile()", log: "WEBAPI", msg: "fs.readFile → offloaded to libuv thread pool" },
+      { action: "pop-stack", webapi: "fs", log: "WEBAPI", msg: "libuv thread handles file I/O in background" },
+      { action: "push-stack", frame: "setTimeout(cb,100)", log: "WEBAPI", msg: "setTimeout → Timer API" },
+      { action: "pop-stack", webapi: "timer", log: "WEBAPI", msg: "Timer scheduled for 100ms" },
+      { action: "push-stack", frame: "fetch()", log: "WEBAPI", msg: "HTTP fetch → HTTP Web API" },
+      { action: "pop-stack", webapi: "http", log: "WEBAPI", msg: "HTTP request in flight (non-blocking)" },
+      { action: "push-stack", frame: "process.nextTick(cb)", log: "MICRO", msg: "process.nextTick → highest priority microtask!" },
+      { action: "add-micro", item: "nextTick cb", pop: true, log: "MICRO", msg: "nextTick queued (fires BEFORE promise callbacks)" },
+      { action: "loop-check-micro", log: "LOOP", msg: "Stack empty → process.nextTick fires FIRST" },
+      { action: "exec-micro", log: "MICRO", msg: "nextTick executed — highest priority" },
+      { action: "add-macro", item: "fs.readFile cb", log: "MACRO", msg: "File read done → I/O callback to macrotask queue" },
+      { action: "exec-macro", log: "LOOP", msg: "I/O callback executed" },
+      { action: "add-micro", item: "fetch.then cb", log: "MICRO", msg: "HTTP response → promise.then as microtask" },
+      { action: "exec-micro", log: "MICRO", msg: "fetch.then callback executed" },
+      { action: "add-macro", item: "setTimeout cb", log: "MACRO", msg: "100ms elapsed → setTimeout callback queued" },
+      { action: "exec-macro", log: "MACRO", msg: "setTimeout callback executed" },
+      { action: "done", log: "LOOP", msg: "All async ops complete. Pure non-blocking magic ✓" },
+    ]
+  }
+};
+
+let currentScenario = 'setTimeout';
+let currentStepIndex = 0;
+let autoRunInterval = null;
+let callStackFrames = [];
+let microItems = [];
+let macroItems = [];
+let isRunning = false;
+
+const el = id => document.getElementById(id);
+
+function renderCode() {
+  const s = scenarios[currentScenario];
+  const step = s.steps[currentStepIndex] || {};
+  const lineIndex = Math.floor(currentStepIndex / s.steps.length * s.code.length);
+  el('codePreview').innerHTML = s.code.map((c, i) =>
+    `<span ${i === lineIndex ? 'class="active-line"' : ''}>${i+1}  ${c.line}  <span style="color:#546e7a">${i === lineIndex ? '← ' + c.desc : ''}</span></span>`
+  ).join('\n');
+}
+
+function renderCallStack() {
+  const div = el('callStack');
+  if (callStackFrames.length === 0) {
+    div.innerHTML = '<div class="stack-empty">// empty</div>';
+    return;
+  }
+  div.innerHTML = [...callStackFrames].reverse().map(f =>
+    `<div class="stack-frame">${f}</div>`
+  ).join('');
+}
+
+function renderQueues() {
+  const mq = el('microQueue');
+  const maq = el('macroQueue');
+  mq.innerHTML = microItems.length === 0
+    ? '<div style="color:var(--dim);font-size:0.65rem;text-align:center;padding:8px">empty</div>'
+    : microItems.map(i => `<div class="queue-item micro">◈ ${i}</div>`).join('');
+  maq.innerHTML = macroItems.length === 0
+    ? '<div style="color:var(--dim);font-size:0.65rem;text-align:center;padding:8px">empty</div>'
+    : macroItems.map(i => `<div class="queue-item macro">◉ ${i}</div>`).join('');
+}
+
+function setApiActive(api, status, progress=0) {
+  const box = el(`api-${api}`);
+  const st = el(`api-${api}-status`);
+  const pr = el(`api-${api}-progress`);
+  if (status === 'idle') {
+    box.classList.remove('active');
+    st.textContent = 'idle';
+    pr.style.width = '0%';
+  } else {
+    box.classList.add('active');
+    st.textContent = status;
+    pr.style.width = progress + '%';
+  }
+}
+
+function setLoopState(state, action) {
+  el('loopState').textContent = state;
+  el('loopAction').textContent = action;
+}
+
+function addLog(type, msg) {
+  const panel = el('logPanel');
+  const now = new Date();
+  const time = `${now.getSeconds().toString().padStart(2,'0')}.${now.getMilliseconds().toString().padStart(3,'0')}`;
+  const div = document.createElement('div');
+  div.className = 'log-entry';
+  div.innerHTML = `<span class="log-time type-${type.toLowerCase()}">[${time}]</span><span class="log-type type-${type.toLowerCase()}">${type.padEnd(10)}</span><span class="log-msg">${msg}</span>`;
+  panel.appendChild(div);
+  panel.scrollTop = panel.scrollHeight;
+}
+
+function executeStep(step) {
+  switch(step.action) {
+    case 'push-stack':
+      callStackFrames.push(step.frame);
+      setLoopState('executing', `Running: ${step.frame}`);
+      break;
+    case 'pop-stack':
+      callStackFrames.pop();
+      if (step.webapi) {
+        setApiActive(step.webapi, 'processing...', 50);
+      }
+      setLoopState(callStackFrames.length ? 'executing' : 'checking', callStackFrames.length ? 'Stack running' : 'Stack empty!');
+      break;
+    case 'add-micro':
+      if (step.pop) callStackFrames.pop();
+      microItems.push(step.item);
+      setLoopState('queueing', 'Microtask queued');
+      break;
+    case 'add-macro':
+      macroItems.push(step.item);
+      setLoopState('queueing', 'Macrotask queued');
+      break;
+    case 'timer-done':
+      setApiActive('timer', 'done ✓', 100);
+      macroItems.push('setTimeout callback');
+      setTimeout(() => setApiActive('timer', 'idle'), 1500);
+      break;
+    case 'loop-check-micro':
+      setLoopState('checking', '→ Microtask Queue first!');
+      break;
+    case 'loop-check-macro':
+      setLoopState('checking', '→ Macrotask Queue');
+      break;
+    case 'exec-micro':
+      const mi = microItems.shift();
+      callStackFrames.push(mi || 'microtask cb');
+      setLoopState('executing', 'Running microtask');
+      setTimeout(() => { callStackFrames.pop(); renderCallStack(); }, 400);
+      break;
+    case 'exec-macro':
+      const ma = macroItems.shift();
+      callStackFrames.push(ma || 'macrotask cb');
+      setLoopState('executing', 'Running macrotask');
+      setTimeout(() => { callStackFrames.pop(); renderCallStack(); }, 400);
+      break;
+    case 'done':
+      setLoopState('idle', '✓ All done');
+      ['timer','http','fs','dns'].forEach(a => setApiActive(a, 'idle'));
+      isRunning = false;
+      el('runBtn').textContent = '▶ Auto Run';
+      break;
+  }
+  addLog(step.log, step.msg);
+  renderCallStack();
+  renderQueues();
+}
+
+function step() {
+  const s = scenarios[currentScenario];
+  if (currentStepIndex >= s.steps.length) {
+    stopAuto();
+    return;
+  }
+  const stepData = s.steps[currentStepIndex];
+  el('stepIndicator').textContent = `Step ${currentStepIndex + 1} / ${s.steps.length} — ${stepData.msg}`;
+  executeStep(stepData);
+  renderCode();
+  currentStepIndex++;
+  if (currentStepIndex >= s.steps.length) stopAuto();
+}
+
+function startAuto() {
+  if (isRunning) { stopAuto(); return; }
+  isRunning = true;
+  el('runBtn').textContent = '⏸ Pause';
+  const speed = parseInt(el('speedSlider').value);
+  autoRunInterval = setInterval(() => {
+    if (currentStepIndex >= scenarios[currentScenario].steps.length) {
+      stopAuto();
+      return;
+    }
+    step();
+  }, speed);
+}
+
+function stopAuto() {
+  clearInterval(autoRunInterval);
+  isRunning = false;
+  el('runBtn').textContent = '▶ Auto Run';
+}
+
+function reset() {
+  stopAuto();
+  currentStepIndex = 0;
+  callStackFrames = [];
+  microItems = [];
+  macroItems = [];
+  ['timer','http','fs','dns'].forEach(a => setApiActive(a, 'idle'));
+  setLoopState('idle', 'Waiting...');
+  renderCallStack();
+  renderQueues();
+  renderCode();
+  el('stepIndicator').textContent = 'Select a scenario and press Run or Step';
+  el('logPanel').innerHTML = `<div class="log-entry"><span class="log-time type-loop">[reset]</span><span class="log-type type-loop">EVENT LOOP</span><span class="log-msg">Reset. Ready to run: ${scenarios[currentScenario].title}</span></div>`;
+}
+
+el('runBtn').addEventListener('click', startAuto);
+el('stepBtn').addEventListener('click', step);
+el('resetBtn').addEventListener('click', reset);
+el('speedSlider').addEventListener('input', () => {
+  if (isRunning) { stopAuto(); startAuto(); }
+});
+el('scenarioSelect').addEventListener('change', (e) => {
+  currentScenario = e.target.value;
+  reset();
+});
+
+// Init
+renderCode();
+renderCallStack();
+renderQueues();
+</script>
+</body>
+</html>
